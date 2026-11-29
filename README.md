@@ -25,7 +25,6 @@ Create a new user and turn into bot account, reveal Token and copy.
 - List all guilds
 - List all Channels for guilds
 - Send Messages to Channel
-- Listen for messages for Channel
 
 ## API
 For full list view `discord.inc` and take a look at `discord_test.sp` for examples.
