@@ -63,10 +63,8 @@ public void OnPluginStart() {
 // ==========================================
 stock void BuildAuthHeader(HTTPRequest request, DiscordBot Bot) {
     char token[196];
-    view_as<JSONObject>(Bot).GetString("token", token, sizeof(token));
-    char buffer[256];
-    FormatEx(buffer, sizeof(buffer), "Bot %s", token);
-    request.SetHeader("Authorization", buffer);
+    JsonObjectGetString(view_as<JSONObject>(Bot), "token", token, sizeof(token));
+    request.SetHeader("Authorization", "Bot %s", token);
 }
 
 stock void UpdateRateLimits(HTTPResponse response, const char[] route) {
@@ -105,7 +103,8 @@ stock bool CheckRateLimit(const char[] route) {
     return true;
 }
 
-stock void SendDiscordGet(DiscordBot bot, const char[] endpoint, const char[] route, HTTPRequestCallback callback, any data) {
+stock void SendDiscordGet(DiscordBot bot, const char[] endpoint, const char[] route,
+        HTTPRequestCallback callback, any data) {
     if (!CheckRateLimit(route)) {
         DataPack dp = new DataPack();
         dp.WriteCell(bot);
@@ -116,26 +115,14 @@ stock void SendDiscordGet(DiscordBot bot, const char[] endpoint, const char[] ro
         CreateTimer(1.0, RetryDiscordGet, dp);
         return;
     }
-    
-    static char url[256];
+
+    char url[256];
     FormatEx(url, sizeof(url), "https://discord.com/api/%s", endpoint);
-    
+
     HTTPRequest request = new HTTPRequest(url);
-    if (request == null) {
-        //LogError("[DISCORD] Failed to create HTTPRequest for %s", endpoint);
-        
-        if (data != 0) {
-            delete view_as<Handle>(data);
-        }
-        return;
-    }
-    
     if (bot != null) {
         BuildAuthHeader(request, bot);
     }
-    
-    request.Timeout = 30;
-    
     request.Get(callback, data);
 }
 
@@ -199,131 +186,104 @@ public void Native_DiscordChannel_SendMessage(Handle plugin, int numParams) {
     SendMessageStart(bot, channelID, message, plugin, fCallback, data);
 }
 
-static void SendMessageStart(DiscordBot bot, const char[] channelID, const char[] message, Handle plugin, Function fCallback, any data) {
-    char endpoint[64], route[64];
-    FormatEx(endpoint, sizeof(endpoint), "channels/%s/messages", channelID);
-    FormatEx(route, sizeof(route), "channels/%s/messages", channelID);
-    
+static DataPack PackSend(DiscordBot bot, const char[] channelID, const char[] message,
+        Handle plugin, Function fCallback, any data, int retries) {
     DataPack dp = new DataPack();
+    dp.WriteCell(retries);
     dp.WriteCell(bot);
     dp.WriteString(channelID);
     dp.WriteString(message);
-    dp.WriteString(endpoint);
-    dp.WriteString(route);
     dp.WriteCell(plugin);
     dp.WriteFunction(fCallback);
     dp.WriteCell(data);
-    
-    if(!CheckRateLimit(route)) {
-        CreateTimer(1.0, RetrySendMessage, dp);
-        return;
-    }
-    
-    char url[256];
-    FormatEx(url, sizeof(url), "https://discord.com/api/%s", endpoint);
-    HTTPRequest request = new HTTPRequest(url);
-    if(request == null) {
-        CreateTimer(2.0, RetrySendMessage, dp);
-        return;
-    }
-    
-    BuildAuthHeader(request, bot);
-    request.Timeout = 30;
-    
-    JSONObject body = new JSONObject();
-    body.SetString("content", message);
-    
-    request.Post(view_as<JSON>(body), OnSendMessageComplete, dp);
+    return dp;
 }
 
-public Action RetrySendMessage(Handle timer, any datapack) {
-    DataPack dp = view_as<DataPack>(datapack);
+static void DoSend(DataPack dp) {
     dp.Reset();
-    
+    dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
     char channelID[32]; dp.ReadString(channelID, sizeof(channelID));
     char message[2048]; dp.ReadString(message, sizeof(message));
-    char endpoint[64]; dp.ReadString(endpoint, sizeof(endpoint));
-    char route[64]; dp.ReadString(route, sizeof(route));
-    Handle plugin = dp.ReadCell();
-    Function fCallback = dp.ReadFunction();
-    any data = dp.ReadCell();
-    
-    dp.Reset();
-    dp.WriteCell(bot);
-    dp.WriteString(channelID);
-    dp.WriteString(message);
-    dp.WriteString(endpoint);
-    dp.WriteString(route);
-    dp.WriteCell(plugin);
-    dp.WriteFunction(fCallback);
-    dp.WriteCell(data);
-    
+
+    char url[256];
+    FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages", channelID);
+    HTTPRequest request = new HTTPRequest(url);
+    BuildAuthHeader(request, bot);
+
     JSONObject body = new JSONObject();
     body.SetString("content", message);
-    
-    char url[256];
-    FormatEx(url, sizeof(url), "https://discord.com/api/%s", endpoint);
-    HTTPRequest request = new HTTPRequest(url);
-    if(request == null) {
-        delete body;
-        CreateTimer(2.0, RetrySendMessage, dp);
-        return Plugin_Stop;
+    request.Post(body, OnSendMessageComplete, dp);
+    delete body;
+}
+
+static void SendMessageStart(DiscordBot bot, const char[] channelID, const char[] message,
+        Handle plugin, Function fCallback, any data) {
+    DataPack dp = PackSend(bot, channelID, message, plugin, fCallback, data, 0);
+
+    char route[64];
+    FormatEx(route, sizeof(route), "channels/%s/messages", channelID);
+
+    if (!CheckRateLimit(route)) {
+        CreateTimer(1.0, RetrySendMessage, dp);
+        return;
     }
-    
-    BuildAuthHeader(request, bot);
-    request.Timeout = 30;
-    request.Post(view_as<JSON>(body), OnSendMessageComplete, dp);
-    
+    DoSend(dp);
+}
+
+public Action RetrySendMessage(Handle timer, any datapack) {
+    DoSend(view_as<DataPack>(datapack));
     return Plugin_Stop;
 }
 
 public void OnSendMessageComplete(HTTPResponse response, any value) {
     DataPack dp = view_as<DataPack>(value);
     dp.Reset();
-    
+    int retries = dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
     char channelID[32]; dp.ReadString(channelID, sizeof(channelID));
     char message[2048]; dp.ReadString(message, sizeof(message));
-    char endpoint[64]; dp.ReadString(endpoint, sizeof(endpoint));
-    char route[64]; dp.ReadString(route, sizeof(route));
     Handle plugin = dp.ReadCell();
     Function func = dp.ReadFunction();
     any pluginData = dp.ReadCell();
-    
-    UpdateRateLimits(response, route);
-    
-    if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-        dp.Reset();
-        dp.WriteCell(bot);
-        dp.WriteString(channelID);
-        dp.WriteString(message);
-        dp.WriteString(endpoint);
-        dp.WriteString(route);
-        dp.WriteCell(plugin);
-        dp.WriteFunction(func);
-        dp.WriteCell(pluginData);
-        
-        CreateTimer(2.0, RetrySendMessage, dp);
-        return;
-    }
-    
     delete dp;
-    
-    if(response.Status != HTTPStatus_OK && response.Status != HTTPStatus_Created) {
+
+    char route[64];
+    FormatEx(route, sizeof(route), "channels/%s/messages", channelID);
+    UpdateRateLimits(response, route);
+
+    if (response.Status == HTTPStatus_TooManyRequests
+     || response.Status == HTTPStatus_InternalServerError) {
+        if (retries < 5) {
+            float delay = 2.0 * (retries + 1);
+            char ra[16];
+            if (response.GetHeader("Retry-After", ra, sizeof(ra))) {
+                float v = StringToFloat(ra);
+                if (v > delay) delay = v;
+            }
+            CreateTimer(delay, RetrySendMessage,
+                PackSend(bot, channelID, message, plugin, func, pluginData, retries + 1));
+        }
         return;
     }
-    
-    if(func != INVALID_FUNCTION) {
+
+    if (response.Status != HTTPStatus_OK && response.Status != HTTPStatus_Created) {
+        //LogError("[DISCORD] Success");
+        return;
+    }
+
+    if (func != INVALID_FUNCTION && IsValidHandle(plugin)) {
+        JSON msg = response.Data;
         Handle fForward = CreateForward(ET_Ignore, Param_Cell, Param_String, Param_Cell, Param_Cell);
         AddToForward(fForward, plugin, func);
         Call_StartForward(fForward);
         Call_PushCell(bot);
-        Call_PushString(channelID); 
-        Call_PushCell(0);
+        Call_PushString(channelID);
+        Call_PushCell(msg);
         Call_PushCell(pluginData);
         Call_Finish();
         delete fForward;
+        delete msg;
     }
 }
 
@@ -346,41 +306,41 @@ public void Native_DiscordBot_StartTimer(Handle plugin, int numParams) {
 
 public void GetMessages(Handle hObject) {
     JSONObject hObj = view_as<JSONObject>(hObject);
-    
-    JSON botJson = hObj.Get("bot");
-    DiscordBot bot = view_as<DiscordBot>(botJson);
-    
+
     JSON channelJson = hObj.Get("channel");
     DiscordChannel channel = view_as<DiscordChannel>(channelJson);
-    
-    char channelID[32];
+
+    char channelID[32], lastMessage[64];
+    lastMessage[0] = '\0';
     channel.GetID(channelID, sizeof(channelID));
-    
-    char lastMessage[64];
     channel.GetLastMessageID(lastMessage, sizeof(lastMessage));
+    delete channelJson;
     
+    bool baseline = (lastMessage[0] == '\0');
+    hObj.SetBool("baseline", baseline);
+
     char url[256];
-    FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages?limit=100&after=%s", channelID, lastMessage);
-    
+    if (!baseline)
+        FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages?limit=100&after=%s", channelID, lastMessage);
+    else
+        FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages?limit=1", channelID);
+
     char route[128];
     FormatEx(route, sizeof(route), "channels/%s", channelID);
-    
-    if(!CheckRateLimit(route)) {
+
+    if (!CheckRateLimit(route)) {
         CreateTimer(1.0, GetMessagesDelayed, hObject);
         return;
     }
-    
+
     HTTPRequest request = new HTTPRequest(url);
-    if(request == null) {
-        CreateTimer(2.0, GetMessagesDelayed, hObject);
-        return;
+
+    JSON botJson = hObj.Get("bot");
+    if (botJson != null) {
+        BuildAuthHeader(request, view_as<DiscordBot>(botJson));
+        delete botJson;
     }
-    
-    if(bot != null) {
-        BuildAuthHeader(request, bot);
-    }
-    request.Timeout = 30;
-    
+
     request.Get(OnGetMessageCallback, hObject);
 }
 
@@ -390,72 +350,84 @@ public Action GetMessagesDelayed(Handle timer, any data) {
 }
 
 public void OnGetMessageCallback(HTTPResponse response, any value) {
-    Handle hObj = view_as<Handle>(value);
-    JSONObject hObjJson = view_as<JSONObject>(hObj);
-    
-    JSON botJson = hObjJson.Get("bot");
+    JSONObject hObj = view_as<JSONObject>(value);
+
+    JSON botJson = hObj.Get("bot");
+    JSON channelJson = hObj.Get("channel");
     DiscordBot Bot = view_as<DiscordBot>(botJson);
-    
-    JSON channelJson = hObjJson.Get("channel");
     DiscordChannel channel = view_as<DiscordChannel>(channelJson);
+    Handle fwd = view_as<Handle>(hObj.GetInt("callback"));
+
+    bool active = (fwd != null
+        && GetForwardFunctionCount(fwd) > 0
+        && Bot.IsListeningToChannel(channel));
+    float interval = Bot.MessageCheckInterval;
     
-    int fwdInt = hObjJson.GetInt("callback");
-    Handle fwd = view_as<Handle>(fwdInt);
-    
-    if(response.Status != HTTPStatus_OK) {
-        //LogError("[DISCORD] GetMessages failed with status %d", response.Status);
-        CreateTimer(Bot.MessageCheckInterval, CheckMessageTimer, hObj);
-        return;
-    }
-    
-    JSON data = response.Data;
-    if(data == null) {
-        //LogError("[DISCORD] GetMessages returned null data");
-        CreateTimer(Bot.MessageCheckInterval, CheckMessageTimer, hObj);
-        return;
-    }
-    
-    JSONArray hJson = view_as<JSONArray>(data);
-    
-    if(!Bot.IsListeningToChannel(channel) || fwd == null || GetForwardFunctionCount(fwd) == 0) {
-        if(fwd != null) {
-            delete fwd;
-        }
+    char channelID[32], route[128];
+    channel.GetID(channelID, sizeof(channelID));
+    FormatEx(route, sizeof(route), "channels/%s", channelID);
+    UpdateRateLimits(response, route);
+
+    delete botJson;
+    delete channelJson;
+
+    if (!active) {
+        delete fwd;
         delete hObj;
-        delete hJson;
         return;
     }
-    
-    for(int i = hJson.Length - 1; i >= 0; i--) {
+
+    CreateTimer(interval, CheckMessageTimer, hObj);
+
+    if (response.Status != HTTPStatus_OK) {
+        return;
+    }
+
+    JSON data = response.Data;
+    if (data == null) {
+        return;
+    }
+    JSONArray hJson = view_as<JSONArray>(data);
+
+    botJson = hObj.Get("bot");
+    channelJson = hObj.Get("channel");
+    Bot = view_as<DiscordBot>(botJson);
+    channel = view_as<DiscordChannel>(channelJson);
+
+    for (int i = hJson.Length - 1; i >= 0; i--) {
         JSONObject hObject = view_as<JSONObject>(hJson.Get(i));
-        
-        char channelID[32];
+
         hObject.GetString("channel_id", channelID, sizeof(channelID));
-        
-        if(!Bot.IsListeningToChannelID(channelID)) {
+
+        if (!Bot.IsListeningToChannelID(channelID)) {
             delete hObject;
             continue;
         }
-        
+
         char id[32];
         hObject.GetString("id", id, sizeof(id));
-        
-        if(i == 0) {
+
+        if (i == 0) {
             channel.SetLastMessageID(id);
         }
         
-        if(fwd != null && GetForwardFunctionCount(fwd) > 0) {
-            Call_StartForward(fwd);
-            Call_PushCell(Bot);
-            Call_PushCell(channel);
-            Call_PushCell(view_as<DiscordMessage>(hObject));
-            Call_Finish();
+        if (JsonObjectGetBool(hObj, "baseline")) {
+            delete hObject;
+            continue;
         }
+
+        Call_StartForward(fwd);
+        Call_PushCell(Bot);
+        Call_PushCell(channel);
+        Call_PushCell(view_as<DiscordMessage>(hObject));
+        Call_Finish();
+
         delete hObject;
     }
-    
+
     delete hJson;
-    CreateTimer(Bot.MessageCheckInterval, CheckMessageTimer, hObj);
+    delete botJson;
+    delete channelJson;
 }
 
 public int Native_DiscordWebHook_Send(Handle plugin, int numParams) {
@@ -465,73 +437,59 @@ public int Native_DiscordWebHook_Send(Handle plugin, int numParams) {
 }
 
 public void SendWebHook(DiscordWebHook hook) {
-    if(!JsonObjectGetBool(view_as<JSONObject>(hook), "__selfCopy", false)) {
+    if (!JsonObjectGetBool(view_as<JSONObject>(hook), "__selfCopy", false)) {
         hook = view_as<DiscordWebHook>(JsonDeepCopy(view_as<JSONObject>(hook)));
-        if(hook == null) {
-            //LogError("[DISCORD] Failed to copy webhook");
-            return;
-        }
+        if (hook == null) return;
         view_as<JSONObject>(hook).SetBool("__selfCopy", true);
     }
-    
+
     JSONObject hJson = view_as<JSONObject>(hook.Data);
-    if(hJson == null) {
-    	delete hook;
-    	return;
-    }
-    
-    view_as<JSONObject>(hook).Remove("__data");
-    
-    char url[256];
-    hook.GetUrl(url, sizeof(url));
-    
-    if(hook.SlackMode) {
-        if(StrContains(url, "/slack") == -1) {
-            Format(url, sizeof(url), "%s/slack", url);
-        }
-        
-        RenameJsonObject(hJson, "content", "text");
-        RenameJsonObject(hJson, "embeds", "attachments");
-        
-        if(hJson.HasKey("attachments")) {
-            JSONArray hAttachments = view_as<JSONArray>(hJson.Get("attachments"));
-            if(hAttachments != null) {
-            for(int i = 0; i < hAttachments.Length; i++) {
-                    JSONObject hEmbed = view_as<JSONObject>(hAttachments.Get(i));
-                    if(hEmbed.HasKey("fields")) {
-                        JSONArray hFields = view_as<JSONArray>(hEmbed.Get("fields"));
-                        if(hFields != null) {
-                            for(int j = 0; j < hFields.Length; j++) {
-                                JSONObject hField = view_as<JSONObject>(hFields.Get(j));
-                                RenameJsonObject(hField, "name", "title");
-                                RenameJsonObject(hField, "inline", "short");
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
-    HTTPRequest request = new HTTPRequest(url);
-    if(request == null) {
-        //LogError("[DISCORD] Failed to create HTTP request for webhook");
-        delete hJson;
+    if (hJson == null) {
         delete hook;
         return;
     }
-    
-    request.Timeout = 30;
+    view_as<JSONObject>(hook).Remove("__data");
+
+    char url[256];
+    hook.GetUrl(url, sizeof(url));
+
+    if (hook.SlackMode) {
+        if (StrContains(url, "/slack") == -1) {
+            Format(url, sizeof(url), "%s/slack", url);
+        }
+
+        RenameJsonObject(hJson, "content", "text");
+        RenameJsonObject(hJson, "embeds", "attachments");
+
+        if (hJson.HasKey("attachments")) {
+            JSONArray hAttachments = view_as<JSONArray>(hJson.Get("attachments"));
+            for (int i = 0; i < hAttachments.Length; i++) {
+                JSONObject hEmbed = view_as<JSONObject>(hAttachments.Get(i));
+                if (hEmbed.HasKey("fields")) {
+                    JSONArray hFields = view_as<JSONArray>(hEmbed.Get("fields"));
+                    for (int j = 0; j < hFields.Length; j++) {
+                        JSONObject hField = view_as<JSONObject>(hFields.Get(j));
+                        RenameJsonObject(hField, "name", "title");
+                        RenameJsonObject(hField, "inline", "short");
+                        delete hField;
+                    }
+                    delete hFields;
+                }
+                delete hEmbed;
+            }
+            delete hAttachments;
+        }
+    }
+
+    HTTPRequest request = new HTTPRequest(url);
     request.Post(hJson, OnWebHookComplete, hook);
+    delete hJson;
 }
 
 public void OnWebHookComplete(HTTPResponse response, any value) {
-    DiscordWebHook hook = view_as<DiscordWebHook>(value);
-    if(hook != null) {
-        delete hook;
-    }
-    
-    if(response.Status != HTTPStatus_OK && response.Status != HTTPStatus_NoContent) {
+    delete view_as<DiscordWebHook>(value);
+
+    if (response.Status != HTTPStatus_OK && response.Status != HTTPStatus_NoContent) {
         //LogError("[DISCORD] Webhook request failed with status %d", response.Status);
     }
 }
@@ -545,6 +503,7 @@ public void Native_DiscordBot_GetGuildChannels(Handle plugin, int numParams) {
     any data = GetNativeCell(5);
     
     DataPack dp = new DataPack();
+    dp.WriteCell(0);
     dp.WriteCell(bot);
     dp.WriteString(guild);
     dp.WriteCell(plugin);
@@ -578,9 +537,21 @@ static void GetGuildChannelsSendRequest(DiscordBot bot, char[] guild, DataPack d
     request.Get(GetGuildChannelsCallback, dp);
 }
 
+public Action GetGuildChannelsDelayed(Handle timer, any data) {
+    DataPack dp = view_as<DataPack>(data);
+    dp.Reset();
+    dp.ReadCell();
+    DiscordBot bot = dp.ReadCell();
+    char guild[32];
+    dp.ReadString(guild, sizeof(guild));
+    GetGuildChannelsSendRequest(bot, guild, dp);
+    return Plugin_Stop;
+}
+
 public void GetGuildChannelsCallback(HTTPResponse response, any value) {
 	DataPack dp = view_as<DataPack>(value);
 	dp.Reset();
+	int retries = dp.ReadCell();
 	DiscordBot bot = dp.ReadCell();
 	char guild[32];
 	dp.ReadString(guild, sizeof(guild));
@@ -593,26 +564,35 @@ public void GetGuildChannelsCallback(HTTPResponse response, any value) {
 	FormatEx(route, sizeof(route), "guilds/%s/channels", guild);
 	UpdateRateLimits(response, route);
 	
-	if(response.Status != HTTPStatus_OK) {
-		if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
+	if (response.Status == HTTPStatus_TooManyRequests
+	|| response.Status == HTTPStatus_InternalServerError) {
+		if (retries >= 5) {
 			delete dp;
-			
-			DataPack newDp = new DataPack();
-			newDp.WriteCell(bot);
-			newDp.WriteString(guild);
-			newDp.WriteCell(plugin);
-			newDp.WriteFunction(func);
-			newDp.WriteFunction(funcAll);
-			newDp.WriteCell(pluginData);
-			
-			GetGuildChannelsSendRequest(bot, guild, newDp);
 			return;
 		}
+		float delay = 2.0 * (retries + 1);
+		char ra[16];
+		if (response.GetHeader("Retry-After", ra, sizeof(ra))) {
+			float v = StringToFloat(ra);
+			if (v > delay) delay = v;
+		}
+		dp.Reset();
+		dp.WriteCell(retries + 1);
+		CreateTimer(delay, GetGuildChannelsDelayed, dp);
+		return;
+	}
+	
+	if (response.Status != HTTPStatus_OK || !IsValidHandle(plugin)) {
 		delete dp;
 		return;
 	}
 	
 	JSON data = response.Data;
+	if (data == null) {
+		delete dp;
+		return;
+	}
+	
 	JSONArray hJson = view_as<JSONArray>(data);
 	
 	Handle fForward = INVALID_HANDLE;
@@ -670,54 +650,14 @@ public void GetGuildChannelsCallback(HTTPResponse response, any value) {
 	delete dp;
 }
 
-public void Native_DiscordBot_AddReaction(Handle plugin, int numParams) {
-    DiscordBot bot = GetNativeCell(1);
-    char channel[32];
-    GetNativeString(2, channel, sizeof(channel));
-    char msgid[64];
-    GetNativeString(3, msgid, sizeof(msgid));
-    char emoji[128];
-    GetNativeString(4, emoji, sizeof(emoji));
-    AddReaction(bot, channel, msgid, emoji);
-}
-
-public void AddReaction(DiscordBot bot, char[] channel, char[] messageid, char[] emoji) {
-    char url[256];
-    FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages/%s/reactions/%s/@me", channel, messageid, emoji);
-    
-    char route[128];
-    FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
-    
-    if(!CheckRateLimit(route)) {
-        DataPack dp = new DataPack();
-        dp.WriteCell(bot);
-        dp.WriteString(channel);
-        dp.WriteString(messageid);
-        dp.WriteString(emoji);
-        CreateTimer(1.0, AddReactionDelayed, dp);
-        return;
+stock float GetRetryDelay(HTTPResponse response, int retries) {
+    float delay = 2.0 * (retries + 1);
+    char ra[16];
+    if (response.GetHeader("Retry-After", ra, sizeof(ra))) {
+        float v = StringToFloat(ra);
+        if (v > delay) delay = v;
     }
-    
-    HTTPRequest request = new HTTPRequest(url);
-    if(request == null) {
-        DataPack dp = new DataPack();
-        dp.WriteCell(bot);
-        dp.WriteString(channel);
-        dp.WriteString(messageid);
-        dp.WriteString(emoji);
-        CreateTimer(2.0, AddReactionDelayed, dp);
-        return;
-    }
-    if(bot != null) BuildAuthHeader(request, bot);
-    request.Timeout = 30;
-    
-    DataPack dp = new DataPack();
-    dp.WriteCell(bot);
-    dp.WriteString(channel);
-    dp.WriteString(messageid);
-    dp.WriteString(emoji);
-    
-    request.Put(null, AddReactionCallback, dp);
+    return delay;
 }
 
 public void Native_DiscordBot_GetGuildRoles(Handle plugin, int numParams) {
@@ -726,101 +666,79 @@ public void Native_DiscordBot_GetGuildRoles(Handle plugin, int numParams) {
     GetNativeString(2, guild, sizeof(guild));
     Function fCallback = GetNativeCell(3);
     any data = GetNativeCell(4);
-    
+
     Handle fwd = CreateForward(ET_Ignore, Param_Cell, Param_String, Param_Cell, Param_Cell);
     AddToForward(fwd, plugin, fCallback);
-    
+
     DataPack dp = new DataPack();
+    dp.WriteCell(0);
     dp.WriteCell(bot);
     dp.WriteString(guild);
     dp.WriteCell(fwd);
     dp.WriteCell(data);
-    
-    char endpoint[256];
+
+    GetGuildRolesSend(dp);
+}
+
+static void GetGuildRolesSend(DataPack dp) {
+    dp.Reset();
+    dp.ReadCell();
+    DiscordBot bot = dp.ReadCell();
+    char guild[32];
+    dp.ReadString(guild, sizeof(guild));
+
+    char endpoint[64];
     FormatEx(endpoint, sizeof(endpoint), "guilds/%s/roles", guild);
-    
-    char route[128];
-    FormatEx(route, sizeof(route), "guilds/%s/roles", guild);
-    
-    dp.WriteString(endpoint);
-    dp.WriteString(route);
-    
-    SendDiscordGet(bot, endpoint, route, OnGetGuildRolesComplete, dp);
+    SendDiscordGet(bot, endpoint, endpoint, OnGetGuildRolesComplete, dp);
+}
+
+public Action GetGuildRolesRetry(Handle timer, any datapack) {
+    GetGuildRolesSend(view_as<DataPack>(datapack));
+    return Plugin_Stop;
 }
 
 public void OnGetGuildRolesComplete(HTTPResponse response, any datapack) {
     DataPack dp = view_as<DataPack>(datapack);
     dp.Reset();
+    int retries = dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
     char guild[32];
     dp.ReadString(guild, sizeof(guild));
     Handle fwd = dp.ReadCell();
     any data1 = dp.ReadCell();
-    char endpoint[256];
-    dp.ReadString(endpoint, sizeof(endpoint));
-    char route[128];
-    dp.ReadString(route, sizeof(route));
-    
+
+    char route[64];
+    FormatEx(route, sizeof(route), "guilds/%s/roles", guild);
     UpdateRateLimits(response, route);
-    
-    if(response.Status != HTTPStatus_OK) {
-        if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-            dp.Reset();
-            dp.WriteCell(bot);
-            dp.WriteString(guild);
-            dp.WriteCell(fwd);
-            dp.WriteCell(data1);
-            dp.WriteString(endpoint);
-            dp.WriteString(route);
-            CreateTimer(2.0, GetGuildRolesRetry, dp);
-            return;
-        }
-        delete dp;
-        if(fwd != null) delete fwd;
+
+    if ((response.Status == HTTPStatus_TooManyRequests
+      || response.Status == HTTPStatus_InternalServerError) && retries < 5) {
+        dp.Reset();
+        dp.WriteCell(retries + 1);
+        CreateTimer(GetRetryDelay(response, retries), GetGuildRolesRetry, dp);
         return;
     }
-    
-    JSONArray hJson = view_as<JSONArray>(response.Data);
-    
-    if(fwd != null) {
+
+    if (response.Status != HTTPStatus_OK) {
+        LogError("[DISCORD] GetGuildRoles %s: статус %d", guild, view_as<int>(response.Status));
+        delete dp;
+        delete fwd;
+        return;
+    }
+
+    JSON data = response.Data;
+    if (data != null && fwd != null) {
         Call_StartForward(fwd);
         Call_PushCell(bot);
         Call_PushString(guild);
-        Call_PushCell(view_as<RoleList>(hJson));
+        Call_PushCell(view_as<RoleList>(data));
         Call_PushCell(data1);
         Call_Finish();
-        delete fwd;
     }
-    
-    delete hJson;
-    delete dp;
-}
 
-public Action GetGuildRolesRetry(Handle timer, any datapack) {
-    DataPack dp = view_as<DataPack>(datapack);
-    dp.Reset();
-    DiscordBot bot = dp.ReadCell();
-    char guild[32];
-    dp.ReadString(guild, sizeof(guild));
-    Handle fwd = dp.ReadCell();
-    any data1 = dp.ReadCell();
-    char endpoint[256];
-    dp.ReadString(endpoint, sizeof(endpoint));
-    char route[128];
-    dp.ReadString(route, sizeof(route));
-    
+    delete data;
+    delete fwd;
     delete dp;
-    
-    DataPack dp2 = new DataPack();
-    dp2.WriteCell(bot);
-    dp2.WriteString(guild);
-    dp2.WriteCell(fwd);
-    dp2.WriteCell(data1);
-    dp2.WriteString(endpoint);
-    dp2.WriteString(route);
-    
-    SendDiscordGet(bot, endpoint, route, OnGetGuildRolesComplete, dp2);
-    return Plugin_Stop;
 }
 
 // ==========================================
@@ -921,6 +839,7 @@ public void Native_DiscordBot_GetGuilds(Handle plugin, int numParams) {
     any data = GetNativeCell(4);
     
     DataPack dp = new DataPack();
+    dp.WriteCell(0);
     dp.WriteCell(bot); dp.WriteCell(plugin);
     dp.WriteFunction(fCallback); dp.WriteFunction(fCallbackAll); dp.WriteCell(data);
     GetGuildsSendRequest(bot, dp);
@@ -928,7 +847,7 @@ public void Native_DiscordBot_GetGuilds(Handle plugin, int numParams) {
 
 static void GetGuildsSendRequest(DiscordBot bot, DataPack dp) {
     char url[256], route[64];
-    FormatEx(url, sizeof(url), "https://discord.com/api/users/@me/guilds");
+    FormatEx(url, sizeof(url), "https://discord.com/api/v10/users/@me/guilds");
     FormatEx(route, sizeof(route), "users/@me/guilds");
     
     if(!CheckRateLimit(route)) { CreateTimer(1.0, GetGuildsDelayed, dp); return; }
@@ -944,6 +863,7 @@ static void GetGuildsSendRequest(DiscordBot bot, DataPack dp) {
 public Action GetGuildsDelayed(Handle timer, any data) {
     DataPack dp = view_as<DataPack>(data);
     dp.Reset();
+    dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
     GetGuildsSendRequest(bot, dp);
     return Plugin_Stop;
@@ -952,6 +872,7 @@ public Action GetGuildsDelayed(Handle timer, any data) {
 public void GetGuildsCallback(HTTPResponse response, any value) {
     DataPack dp = view_as<DataPack>(value);
     dp.Reset();
+    int retries = dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
     Handle plugin = dp.ReadCell();
     Function func = dp.ReadFunction();
@@ -962,18 +883,26 @@ public void GetGuildsCallback(HTTPResponse response, any value) {
     FormatEx(route, sizeof(route), "users/@me/guilds");
     UpdateRateLimits(response, route);
     
-    if(response.Status != HTTPStatus_OK) {
-        if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-            dp.Reset();
-            dp.WriteCell(bot); 
-            dp.WriteCell(plugin);
-            dp.WriteFunction(func); 
-            dp.WriteFunction(funcAll); 
-            dp.WriteCell(pluginData);
-            GetGuildsSendRequest(bot, dp); 
+    if (response.Status == HTTPStatus_TooManyRequests
+     || response.Status == HTTPStatus_InternalServerError) {
+        if (retries >= 5) {
+            delete dp;
             return;
         }
-        delete dp; 
+        float delay = 2.0 * (retries + 1);
+        char ra[16];
+        if (response.GetHeader("Retry-After", ra, sizeof(ra))) {
+            float v = StringToFloat(ra);
+            if (v > delay) delay = v;
+        }
+        dp.Reset();
+        dp.WriteCell(retries + 1);
+        CreateTimer(delay, GetGuildsDelayed, dp);
+        return;
+    }
+    
+    if (response.Status != HTTPStatus_OK) {
+        delete dp;
         return;
     }
     
@@ -987,7 +916,7 @@ public void GetGuildsCallback(HTTPResponse response, any value) {
     Handle fForward = INVALID_HANDLE, fForwardAll = INVALID_HANDLE;
     
     if(func != INVALID_FUNCTION) {
-        fForward = CreateForward(ET_Ignore, Param_Cell, Param_String, Param_String, Param_String, Param_Cell, Param_Cell, Param_Cell);
+        fForward = CreateForward(ET_Ignore, Param_Cell, Param_String, Param_String, Param_String, Param_Cell, Param_String, Param_Cell);
         AddToForward(fForward, plugin, func);
     }
     
@@ -999,25 +928,34 @@ public void GetGuildsCallback(HTTPResponse response, any value) {
         alName = new ArrayList(ByteCountToCells(64));
         alIcon = new ArrayList(ByteCountToCells(128));
         alOwner = new ArrayList();
-        alPermissions = new ArrayList();
+        alPermissions = new ArrayList(ByteCountToCells(24));
     }
     
     for(int i = 0; i < hJson.Length; i++) {
         JSONObject hObject = view_as<JSONObject>(hJson.Get(i));
-        char id[32], name[64], icon[128];
+        char id[32], name[64], icon[128], perms[24];
+        id[0] = name[0] = icon[0] = perms[0] = '\0';
         hObject.GetString("id", id, sizeof(id));
         hObject.GetString("name", name, sizeof(name));
         hObject.GetString("icon", icon, sizeof(icon));
         
+        perms[0] = '\0';
+        hObject.GetString("permissions", perms, sizeof(perms));
+        if (perms[0] == '\0') {
+            hObject.GetInt64("permissions", perms, sizeof(perms));
+        }
+        
+       // LogMessage("[DISCORD] %s: perms='%s' low32=%d hasNew=%d", name, perms, PermissionsLow32(perms), hObject.HasKey("permissions_new"));
+        
         if(fForward != INVALID_HANDLE) {
             Call_StartForward(fForward);
             Call_PushCell(bot); Call_PushString(id); Call_PushString(name); Call_PushString(icon);
-            Call_PushCell(hObject.GetBool("owner")); Call_PushCell(hObject.GetInt("permissions")); Call_PushCell(pluginData);
+            Call_PushCell(hObject.GetBool("owner")); Call_PushString(perms); Call_PushCell(pluginData);
             Call_Finish();
         }
         if(fForwardAll != INVALID_HANDLE) {
             alId.PushString(id); alName.PushString(name); alIcon.PushString(icon);
-            alOwner.Push(hObject.GetBool("owner")); alPermissions.Push(hObject.GetInt("permissions"));
+            alOwner.Push(hObject.GetBool("owner")); alPermissions.PushString(perms);
         }
         delete hObject;
     }
@@ -1055,6 +993,9 @@ static void _GetGuildMembersHelper(Handle plugin, int numParams, bool autoPagina
     
     Function fCallback = GetNativeCell(3);
     int limit = GetNativeCell(4);
+    if (limit < 1) limit = 1;
+    if (limit > 1000) limit = 1000;
+    
     GetNativeString(5, afterID, sizeof(afterID));
     
     JSONObject hData = new JSONObject();
@@ -1064,7 +1005,6 @@ static void _GetGuildMembersHelper(Handle plugin, int numParams, bool autoPagina
     hData.SetString("afterID", afterID);
     hData.SetBool("autoPaginate", autoPaginate);
     
-    // Создаём forward и сохраняем как int (такой же трюк, как в старом коде)
     Handle fwd = CreateForward(ET_Ignore, Param_Cell, Param_String, Param_Cell);
     AddToForward(fwd, plugin, fCallback);
     hData.SetInt("callback", view_as<int>(fwd));
@@ -1073,88 +1013,122 @@ static void _GetGuildMembersHelper(Handle plugin, int numParams, bool autoPagina
 }
 
 static void GetMembers(JSONObject hData) {
-    JSON botJson = hData.Get("bot");
-    DiscordBot bot = view_as<DiscordBot>(botJson);
     char guild[32], afterID[32];
     hData.GetString("guild", guild, sizeof(guild));
     int limit = hData.GetInt("limit");
     hData.GetString("afterID", afterID, sizeof(afterID));
-    
+
     char url[256], route[128];
-    if(StrEqual(afterID, "")) FormatEx(url, sizeof(url), "https://discord.com/api/guilds/%s/members?limit=%i", guild, limit);
-    else FormatEx(url, sizeof(url), "https://discord.com/api/guilds/%s/members?limit=%i&after=%s", guild, limit, afterID);
+    if (StrEqual(afterID, ""))
+        FormatEx(url, sizeof(url), "https://discord.com/api/guilds/%s/members?limit=%i", guild, limit);
+    else
+        FormatEx(url, sizeof(url), "https://discord.com/api/guilds/%s/members?limit=%i&after=%s", guild, limit, afterID);
     FormatEx(route, sizeof(route), "guilds/%s/members", guild);
-    
-    if(!CheckRateLimit(route)) { CreateTimer(1.0, SendGetMembers, hData); return; }
-    
+
+    if (!CheckRateLimit(route)) {
+        CreateTimer(1.0, SendGetMembers, hData);
+        return;
+    }
+
     HTTPRequest request = new HTTPRequest(url);
-    if(request == null) { CreateTimer(2.0, SendGetMembers, hData); return; }
-    
-    BuildAuthHeader(request, bot);
-    request.Timeout = 30;
+
+    JSON botJson = hData.Get("bot");
+    BuildAuthHeader(request, view_as<DiscordBot>(botJson));
+    delete botJson;
+
     request.Get(OnGetMembersCallback, hData);
 }
 
 public void OnGetMembersCallback(HTTPResponse response, any value) {
     JSONObject hData = view_as<JSONObject>(value);
-    JSON botJson = hData.Get("bot");
-    DiscordBot bot = view_as<DiscordBot>(botJson);
     Handle fwd = view_as<Handle>(hData.GetInt("callback"));
+
     char guild[32];
     hData.GetString("guild", guild, sizeof(guild));
-    
-    char route[128]; FormatEx(route, sizeof(route), "guilds/%s/members", guild);
+
+    char route[128];
+    FormatEx(route, sizeof(route), "guilds/%s/members", guild);
     UpdateRateLimits(response, route);
     
-    if(response.Status != HTTPStatus_OK) {
-        if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-            GetMembers(hData);
+    if (response.Status != HTTPStatus_OK) {
+        if (response.Status == HTTPStatus_TooManyRequests
+         || response.Status == HTTPStatus_InternalServerError) {
+            int retries = JsonObjectGetInt(hData, "retries");
+            if (retries >= 5) {
+                delete hData;
+                delete fwd;
+                return;
+            }
+            hData.SetInt("retries", retries + 1);
+            
+            float delay = 2.0 * (retries + 1);
+            char retryAfter[16];
+            if (response.GetHeader("Retry-After", retryAfter, sizeof(retryAfter))) {
+                float ra = StringToFloat(retryAfter);
+                if (ra > delay) delay = ra;
+            }
+            CreateTimer(delay, SendGetMembers, hData);
             return;
         }
+        
         delete hData;
-        if(fwd != null) delete fwd;
+        delete fwd;
         return;
     }
-    
+
+    hData.SetInt("retries", 0); 
+
     JSON data = response.Data;
-    if(data != null && fwd != null) {
+    if (data == null) {
+        delete hData;
+        delete fwd;
+        return;
+    }
+
+    if (fwd != null) {
+        JSON botJson = hData.Get("bot");
         Call_StartForward(fwd);
-        Call_PushCell(bot);
+        Call_PushCell(view_as<DiscordBot>(botJson));
         Call_PushString(guild);
         Call_PushCell(data);
         Call_Finish();
+        delete botJson;
     }
-    
-    if(hData.GetBool("autoPaginate") && data != null) {
+
+    bool more = false;
+
+    if (hData.GetBool("autoPaginate")) {
         JSONArray hJson = view_as<JSONArray>(data);
         int size = hJson.Length;
-        int limit = hData.GetInt("limit");
-        
-        if(size == limit && size > 0) {
-            JSONObject hLast = view_as<JSONObject>(hJson.Get(size - 1));
-            JSONObject userObj = view_as<JSONObject>(hLast.Get("user"));
+
+        if (size > 0 && size >= hData.GetInt("limit")) {
             char lastID[32];
-            
-            if(userObj != null) {
+            lastID[0] = '\0';
+
+            JSONObject hLast = view_as<JSONObject>(hJson.Get(size - 1));
+            if (hLast.HasKey("user")) {
+                JSONObject userObj = view_as<JSONObject>(hLast.Get("user"));
                 userObj.GetString("id", lastID, sizeof(lastID));
                 delete userObj;
             }
-            
-            hData.SetString("afterID", lastID);
             delete hLast;
-            delete hJson;
-            GetMembers(hData);
-            return;
+
+            if (lastID[0] != '\0') {
+                hData.SetString("afterID", lastID);
+                more = true;
+            }
         }
-        
-        delete hJson;
     }
-    else if (data != null) {
-        delete data;
+
+    delete data;
+
+    if (more) {
+        GetMembers(hData);
+        return;
     }
-    
+
     delete hData;
-    if(fwd != null) delete fwd;
+    delete fwd;
 }
 
 // ==========================================
@@ -1169,8 +1143,13 @@ public void Native_DiscordBot_DeleteMessageID(Handle plugin, int numParams) {
     any data = GetNativeCell(5);
     
     DataPack dp = new DataPack();
-    dp.WriteCell(bot); dp.WriteString(channel); dp.WriteString(message);
-    dp.WriteCell(plugin); dp.WriteFunction(fCallback); dp.WriteCell(data);
+    dp.WriteCell(0);
+    dp.WriteCell(bot);
+    dp.WriteString(channel);
+    dp.WriteString(message);
+    dp.WriteCell(plugin);
+    dp.WriteFunction(fCallback);
+    dp.WriteCell(data);
     DeleteMessageDoRequest(bot, channel, message, dp);
 }
 
@@ -1186,6 +1165,7 @@ public void Native_DiscordBot_DeleteMessage(Handle plugin, int numParams) {
     message.GetID(msgId, sizeof(msgId));
     
     DataPack dp = new DataPack();
+    dp.WriteCell(0);
     dp.WriteCell(bot);
     dp.WriteString(chId);
     dp.WriteString(msgId);
@@ -1199,24 +1179,26 @@ public void Native_DiscordBot_DeleteMessage(Handle plugin, int numParams) {
 static void DeleteMessageDoRequest(DiscordBot bot, const char[] channel, const char[] message, DataPack dp) {
     char url[256], route[128];
     FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages/%s", channel, message);
-    FormatEx(route, sizeof(route), "channels/%s/messages", channel);
-    
-    if(!CheckRateLimit(route)) { CreateTimer(1.0, DeleteMessageDelayed, dp); return; }
-    
+    FormatEx(route, sizeof(route), "channels/%s/messages/delete", channel);
+
+    if (!CheckRateLimit(route)) {
+        CreateTimer(1.0, DeleteMessageDelayed, dp);
+        return;
+    }
+
     HTTPRequest request = new HTTPRequest(url);
-    if(request == null) { CreateTimer(2.0, DeleteMessageDelayed, dp); return; }
-    
     BuildAuthHeader(request, bot);
-    request.Timeout = 30;
     request.Delete(OnDeleteMessageComplete, dp);
 }
 
 public Action DeleteMessageDelayed(Handle timer, any data) {
     DataPack dp = view_as<DataPack>(data);
     dp.Reset();
+    dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
     char channel[32], message[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(message, sizeof(message));
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(message, sizeof(message));
     DeleteMessageDoRequest(bot, channel, message, dp);
     return Plugin_Stop;
 }
@@ -1224,62 +1206,140 @@ public Action DeleteMessageDelayed(Handle timer, any data) {
 public void OnDeleteMessageComplete(HTTPResponse response, any value) {
     DataPack dp = view_as<DataPack>(value);
     dp.Reset();
+    int retries = dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
     char channel[32], message[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(message, sizeof(message));
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(message, sizeof(message));
     Handle plugin = dp.ReadCell();
     Function func = dp.ReadFunction();
     any pluginData = dp.ReadCell();
-    delete dp;
-    
-    char route[128]; FormatEx(route, sizeof(route), "channels/%s/messages", channel);
+
+    char route[128];
+    FormatEx(route, sizeof(route), "channels/%s/messages/delete", channel);
     UpdateRateLimits(response, route);
-    
-    if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-        DataPack newDp = new DataPack();
-        newDp.WriteCell(bot); newDp.WriteString(channel); newDp.WriteString(message);
-        newDp.WriteCell(plugin); newDp.WriteFunction(func); newDp.WriteCell(pluginData);
-        DeleteMessageDoRequest(bot, channel, message, newDp);
+
+    if (response.Status == HTTPStatus_TooManyRequests
+     || response.Status == HTTPStatus_InternalServerError) {
+        if (retries >= 5) {
+            delete dp;
+            return;
+        }
+        float delay = 2.0 * (retries + 1);
+        char ra[16];
+        if (response.GetHeader("Retry-After", ra, sizeof(ra))) {
+            float v = StringToFloat(ra);
+            if (v > delay) delay = v;
+        }
+        dp.Reset();
+        dp.WriteCell(retries + 1);
+        CreateTimer(delay, DeleteMessageDelayed, dp);
         return;
     }
-    
-    if(func != INVALID_FUNCTION) {
+
+    delete dp;
+
+    if (response.Status != HTTPStatus_NoContent && response.Status != HTTPStatus_OK) {
+        LogError("[DISCORD] DeleteMessage %s/%s: Status %d",
+            channel, message, view_as<int>(response.Status));
+        return;
+    }
+
+    if (func != INVALID_FUNCTION && IsValidHandle(plugin)) {
         Handle fForward = CreateForward(ET_Ignore, Param_Cell, Param_Cell);
         AddToForward(fForward, plugin, func);
-        Call_StartForward(fForward); Call_PushCell(bot); Call_PushCell(pluginData); Call_Finish();
+        Call_StartForward(fForward);
+        Call_PushCell(bot);
+        Call_PushCell(pluginData);
+        Call_Finish();
         delete fForward;
     }
 }
 
-public Action AddReactionDelayed(Handle timer, any data) {
-    DataPack dp = view_as<DataPack>(data);
+public void Native_DiscordBot_AddReaction(Handle plugin, int numParams) {
+    DiscordBot bot = GetNativeCell(1);
+    char channel[32];
+    GetNativeString(2, channel, sizeof(channel));
+    char msgid[64];
+    GetNativeString(3, msgid, sizeof(msgid));
+    char emoji[128];
+    GetNativeString(4, emoji, sizeof(emoji));
+    AddReaction(bot, channel, msgid, emoji);
+}
+
+public void AddReaction(DiscordBot bot, const char[] channel, const char[] messageid, const char[] emoji) {
+    DataPack dp = new DataPack();
+    dp.WriteCell(0);
+    dp.WriteCell(bot);
+    dp.WriteString(channel);
+    dp.WriteString(messageid);
+    dp.WriteString(emoji);
+    AddReactionDoRequest(dp);
+}
+
+static void AddReactionDoRequest(DataPack dp) {
     dp.Reset();
+    dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
-    char channel[64], messageid[64], emoji[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(messageid, sizeof(messageid)); dp.ReadString(emoji, sizeof(emoji));
-    AddReaction(bot, channel, messageid, emoji);
-    delete dp;
+    char channel[32], messageid[64], emoji[128];
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(messageid, sizeof(messageid));
+    dp.ReadString(emoji, sizeof(emoji));
+
+    char route[128];
+    FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
+    if (!CheckRateLimit(route)) {
+        CreateTimer(1.0, AddReactionDelayed, dp);
+        return;
+    }
+
+    char url[384];
+    FormatEx(url, sizeof(url),
+        "https://discord.com/api/channels/%s/messages/%s/reactions/%s/@me",
+        channel, messageid, emoji);
+
+    HTTPRequest request = new HTTPRequest(url);
+    BuildAuthHeader(request, bot);
+
+    JSONObject body = new JSONObject();
+    request.Put(body, AddReactionCallback, dp);
+    delete body;
+}
+
+public Action AddReactionDelayed(Handle timer, any data) {
+    AddReactionDoRequest(view_as<DataPack>(data));
     return Plugin_Stop;
 }
 
 public void AddReactionCallback(HTTPResponse response, any value) {
     DataPack dp = view_as<DataPack>(value);
     dp.Reset();
-    DiscordBot bot = dp.ReadCell();
-    char channel[64], messageid[64], emoji[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(messageid, sizeof(messageid)); dp.ReadString(emoji, sizeof(emoji));
-    delete dp;
-    
-    char route[128]; FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
+    int retries = dp.ReadCell();
+    dp.ReadCell();
+    char channel[32], messageid[64], emoji[128];
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(messageid, sizeof(messageid));
+    dp.ReadString(emoji, sizeof(emoji));
+
+    char route[128];
+    FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
     UpdateRateLimits(response, route);
-    
-    if(response.Status != HTTPStatus_NoContent && response.Status != HTTPStatus_OK) {
-        if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-            AddReaction(bot, channel, messageid, emoji);
+
+    if (response.Status == HTTPStatus_TooManyRequests
+     || response.Status == HTTPStatus_InternalServerError) {
+        if (retries < 5) {
+            dp.Reset();
+            dp.WriteCell(retries + 1);
+            CreateTimer(GetRetryDelay(response, retries), AddReactionDelayed, dp);
             return;
         }
-        //LogError("[DISCORD] Couldn't Add Reaction - Status %d", response.Status);
     }
+
+    if (response.Status != HTTPStatus_NoContent && response.Status != HTTPStatus_OK) {
+        LogError("[DISCORD] AddReaction %s/%s: статус %d",
+            channel, messageid, view_as<int>(response.Status));
+    }
+    delete dp;
 }
 
 public void Native_DiscordBot_DeleteReaction(Handle plugin, int numParams) {
@@ -1292,69 +1352,81 @@ public void Native_DiscordBot_DeleteReaction(Handle plugin, int numParams) {
     DeleteReaction(bot, channel, msgid, emoji, user);
 }
 
-public void DeleteReaction(DiscordBot bot, const char[] channel, const char[] messageid, const char[] emoji, const char[] userid) {
-    char url[256], route[128];
-    if(StrEqual(userid, "@all")) {
-        FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages/%s/reactions/%s", channel, messageid, emoji);
-    } else {
-        FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages/%s/reactions/%s/%s", channel, messageid, emoji, userid);
-    }
+public void DeleteReaction(DiscordBot bot, const char[] channel, const char[] messageid,
+        const char[] emoji, const char[] userid) {
+    DataPack dp = new DataPack();
+    dp.WriteCell(0);
+    dp.WriteCell(bot);
+    dp.WriteString(channel);
+    dp.WriteString(messageid);
+    dp.WriteString(emoji);
+    dp.WriteString(userid);
+    DeleteReactionDoRequest(dp);
+}
+
+static void DeleteReactionDoRequest(DataPack dp) {
+    dp.Reset();
+    dp.ReadCell();
+    DiscordBot bot = dp.ReadCell();
+    char channel[32], messageid[64], emoji[128], userid[128];
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(messageid, sizeof(messageid));
+    dp.ReadString(emoji, sizeof(emoji));
+    dp.ReadString(userid, sizeof(userid));
+
+    char route[128];
     FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
-    
-    if(!CheckRateLimit(route)) {
-        DataPack dp = new DataPack();
-        dp.WriteCell(bot); dp.WriteString(channel); dp.WriteString(messageid); dp.WriteString(emoji); dp.WriteString(userid);
+    if (!CheckRateLimit(route)) {
         CreateTimer(1.0, DeleteReactionDelayed, dp);
         return;
     }
-    
+
+    char url[384];
+    if (StrEqual(userid, "@all"))
+        FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages/%s/reactions/%s", channel, messageid, emoji);
+    else
+        FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages/%s/reactions/%s/%s", channel, messageid, emoji, userid);
+
     HTTPRequest request = new HTTPRequest(url);
-    if(request == null) {
-        DataPack dp = new DataPack();
-        dp.WriteCell(bot); dp.WriteString(channel); dp.WriteString(messageid); dp.WriteString(emoji); dp.WriteString(userid);
-        CreateTimer(2.0, DeleteReactionDelayed, dp);
-        return;
-    }
-    
     BuildAuthHeader(request, bot);
-    request.Timeout = 30;
-    
-    DataPack dp = new DataPack();
-    dp.WriteCell(bot); dp.WriteString(channel); dp.WriteString(messageid); dp.WriteString(emoji); dp.WriteString(userid);
     request.Delete(DeleteReactionCallback, dp);
 }
 
 public Action DeleteReactionDelayed(Handle timer, any data) {
-    DataPack dp = view_as<DataPack>(data);
-    dp.Reset();
-    DiscordBot bot = dp.ReadCell();
-    char channel[64], messageid[64], emoji[64], userid[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(messageid, sizeof(messageid)); 
-    dp.ReadString(emoji, sizeof(emoji)); dp.ReadString(userid, sizeof(userid));
-    DeleteReaction(bot, channel, messageid, emoji, userid);
-    delete dp;
+    DeleteReactionDoRequest(view_as<DataPack>(data));
     return Plugin_Stop;
 }
 
 public void DeleteReactionCallback(HTTPResponse response, any value) {
     DataPack dp = view_as<DataPack>(value);
     dp.Reset();
-    DiscordBot bot = dp.ReadCell();
-    char channel[64], messageid[64], emoji[64], userid[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(messageid, sizeof(messageid)); 
-    dp.ReadString(emoji, sizeof(emoji)); dp.ReadString(userid, sizeof(userid));
-    delete dp;
-    
-    char route[128]; FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
+    int retries = dp.ReadCell();
+    dp.ReadCell();
+    char channel[32], messageid[64], emoji[128], userid[128];
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(messageid, sizeof(messageid));
+    dp.ReadString(emoji, sizeof(emoji));
+    dp.ReadString(userid, sizeof(userid));
+
+    char route[128];
+    FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
     UpdateRateLimits(response, route);
-    
-    if(response.Status != HTTPStatus_NoContent && response.Status != HTTPStatus_OK) {
-        if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-            DeleteReaction(bot, channel, messageid, emoji, userid);
+
+    if (response.Status == HTTPStatus_TooManyRequests
+     || response.Status == HTTPStatus_InternalServerError) {
+        if (retries < 5) {
+            dp.Reset();
+            dp.WriteCell(retries + 1);
+            CreateTimer(GetRetryDelay(response, retries), DeleteReactionDelayed, dp);
             return;
         }
-        //LogError("[DISCORD] Couldn't Delete Reaction - Status %d", response.Status);
     }
+
+    if (response.Status != HTTPStatus_NoContent && response.Status != HTTPStatus_OK) {
+        LogError("[DISCORD] DeleteReaction %s/%s: статус %d",
+            channel, messageid, view_as<int>(response.Status));
+    }
+    delete dp;
 }
 
 public void Native_DiscordBot_GetReaction(Handle plugin, int numParams) {
@@ -1374,86 +1446,98 @@ public void Native_DiscordBot_GetReaction(Handle plugin, int numParams) {
     GetReaction(bot, channel, msgid, emoji, fForward, data);
 }
 
-public void GetReaction(DiscordBot bot, const char[] channel, const char[] messageid, const char[] emoji, Handle fForward, any data) {
-    char url[256], route[128];
-    FormatEx(url, sizeof(url), "https://discord.com/api/channels/%s/messages/%s/reactions/%s", channel, messageid, emoji);
+public void GetReaction(DiscordBot bot, const char[] channel, const char[] messageid,
+        const char[] emoji, Handle fForward, any data) {
+    DataPack dp = new DataPack();
+    dp.WriteCell(0);
+    dp.WriteCell(bot);
+    dp.WriteString(channel);
+    dp.WriteString(messageid);
+    dp.WriteString(emoji);
+    dp.WriteCell(fForward);
+    dp.WriteCell(data);
+    GetReactionDoRequest(dp);
+}
+
+static void GetReactionDoRequest(DataPack dp) {
+    dp.Reset();
+    dp.ReadCell();
+    DiscordBot bot = dp.ReadCell();
+    char channel[32], messageid[64], emoji[128];
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(messageid, sizeof(messageid));
+    dp.ReadString(emoji, sizeof(emoji));
+
+    char route[128];
     FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
-    
-    if(!CheckRateLimit(route)) {
-        DataPack dp = new DataPack();
-        dp.WriteCell(bot); dp.WriteString(channel); dp.WriteString(messageid); dp.WriteString(emoji); 
-        dp.WriteCell(fForward); dp.WriteCell(data);
+    if (!CheckRateLimit(route)) {
         CreateTimer(1.0, GetReactionDelayed, dp);
         return;
     }
-    
+
+    char url[384];
+    FormatEx(url, sizeof(url),
+        "https://discord.com/api/channels/%s/messages/%s/reactions/%s?limit=100",
+        channel, messageid, emoji);
+
     HTTPRequest request = new HTTPRequest(url);
-    if(request == null) {
-        DataPack dp = new DataPack();
-        dp.WriteCell(bot); dp.WriteString(channel); dp.WriteString(messageid); dp.WriteString(emoji); 
-        dp.WriteCell(fForward); dp.WriteCell(data);
-        CreateTimer(2.0, GetReactionDelayed, dp);
-        return;
-    }
-    
     BuildAuthHeader(request, bot);
-    request.Timeout = 30;
-    
-    DataPack dp = new DataPack();
-    dp.WriteCell(bot); dp.WriteString(channel); dp.WriteString(messageid); dp.WriteString(emoji); 
-    dp.WriteCell(fForward); dp.WriteCell(data);
     request.Get(GetReactionCallback, dp);
 }
 
 public Action GetReactionDelayed(Handle timer, any data) {
-    DataPack dp = view_as<DataPack>(data);
-    dp.Reset();
-    DiscordBot bot = dp.ReadCell();
-    char channel[64], messageid[64], emoji[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(messageid, sizeof(messageid)); dp.ReadString(emoji, sizeof(emoji));
-    Handle fForward = dp.ReadCell();
-    any addData = dp.ReadCell();
-    GetReaction(bot, channel, messageid, emoji, fForward, addData);
-    delete dp;
+    GetReactionDoRequest(view_as<DataPack>(data));
     return Plugin_Stop;
 }
 
 public void GetReactionCallback(HTTPResponse response, any value) {
     DataPack dp = view_as<DataPack>(value);
     dp.Reset();
+    int retries = dp.ReadCell();
     DiscordBot bot = dp.ReadCell();
-    char channel[64], messageid[64], emoji[64];
-    dp.ReadString(channel, sizeof(channel)); dp.ReadString(messageid, sizeof(messageid)); dp.ReadString(emoji, sizeof(emoji));
+    char channel[32], messageid[64], emoji[128];
+    dp.ReadString(channel, sizeof(channel));
+    dp.ReadString(messageid, sizeof(messageid));
+    dp.ReadString(emoji, sizeof(emoji));
     Handle fForward = dp.ReadCell();
     any addData = dp.ReadCell();
-    delete dp;
-    
-    char route[128]; FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
+
+    char route[128];
+    FormatEx(route, sizeof(route), "channels/%s/messages/reactions", channel);
     UpdateRateLimits(response, route);
-    
-    if(response.Status != HTTPStatus_OK) {
-        if(response.Status == HTTPStatus_TooManyRequests || response.Status == HTTPStatus_InternalServerError) {
-            GetReaction(bot, channel, messageid, emoji, fForward, addData);
+
+    if (response.Status == HTTPStatus_TooManyRequests
+     || response.Status == HTTPStatus_InternalServerError) {
+        if (retries < 5) {
+            dp.Reset();
+            dp.WriteCell(retries + 1);
+            CreateTimer(GetRetryDelay(response, retries), GetReactionDelayed, dp);
             return;
         }
-        if(fForward != null) delete fForward;
+        delete dp;
+        delete fForward;
         return;
     }
-    
+
+    delete dp;
+
+    if (response.Status != HTTPStatus_OK) {
+        delete fForward;
+        return;
+    }
+
     JSON data = response.Data;
     ArrayList alUsers = new ArrayList();
-    
-    if(data != null) {
+
+    if (data != null) {
         JSONArray hJson = view_as<JSONArray>(data);
-        for(int i = 0; i < hJson.Length; i++) {
-            JSONObject userObj = view_as<JSONObject>(hJson.Get(i));
-            alUsers.Push(JsonDeepCopy(userObj));
-            delete userObj;
+        for (int i = 0; i < hJson.Length; i++) {
+            alUsers.Push(hJson.Get(i));
         }
         delete hJson;
     }
-    
-    if(fForward != null) {
+
+    if (fForward != null) {
         Call_StartForward(fForward);
         Call_PushCell(bot);
         Call_PushCell(alUsers);
@@ -1464,21 +1548,9 @@ public void GetReactionCallback(HTTPResponse response, any value) {
         Call_Finish();
         delete fForward;
     }
-    
-    for(int i = 0; i < alUsers.Length; i++) {
+
+    for (int i = 0; i < alUsers.Length; i++) {
         delete view_as<Handle>(alUsers.Get(i));
     }
     delete alUsers;
-}
-
-public Action GetGuildChannelsDelayed(Handle timer, any datapack) {
-	DataPack dp = view_as<DataPack>(datapack);
-	dp.Reset();
-	DiscordBot bot = dp.ReadCell();
-	char guild[32];
-	dp.ReadString(guild, sizeof(guild));
-	
-	dp.Reset(); 
-	GetGuildChannelsSendRequest(bot, guild, dp);
-	return Plugin_Stop;
 }
