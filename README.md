@@ -9,7 +9,6 @@ just paste this https://pastebin.com/uZurXiv5 with your `<Bot Token>` into -> js
 ## Installation
 - Put discord.inc in your include folder
 - Compile discord_api.sp and put it in your sourcemod/plugins folder
-- Install smjansson and SteamWorks extension (Might need to restart server after)
 
 Optional examples:
 - Edit the .sp by replacing `<Bot Token>` with your bot token.
@@ -25,6 +24,7 @@ Create a new user and turn into bot account, reveal Token and copy.
 - List all guilds
 - List all Channels for guilds
 - Send Messages to Channel
+- Listen for messages for Channel
 
 ## API
 For full list view `discord.inc` and take a look at `discord_test.sp` for examples.
