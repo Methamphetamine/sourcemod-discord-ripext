@@ -9,7 +9,7 @@
 // TYPEDEFS
 // ==========================================
 
-typedef DiscordGuildsRetrieve = function void (DiscordBot bot, char[] id, char[] name, char[] icon, bool owner, int permissions, any data);
+typedef DiscordGuildsRetrieve = function void (DiscordBot bot, char[] id, char[] name, char[] icon, bool owner, const char[] permissions, any data);
 typedef DiscordGuildsRetrievedAll = function void (DiscordBot bot, ArrayList id, ArrayList name, ArrayList icon, ArrayList owner, ArrayList permissions, any data);
 typedef DiscordGuildChannelsRetrieve = function void (DiscordBot bot, char[] guild, DiscordChannel Channel, any data);
 typedef DiscordGuildChannelsRetrieveAll = function void (DiscordBot bot, char[] guild, ArrayList Channels, any data);
@@ -41,8 +41,9 @@ methodmap Role < Handle {
 	public int GetPosition() {
 		return JsonObjectGetInt(view_as<JSONObject>(this), "position");
 	}
-	public int GetPermissions() {
-		return JsonObjectGetInt(view_as<JSONObject>(this), "permissions");
+	public void GetPermissions(char[] buffer, int maxlength) {
+		buffer[0] = '\0';
+		view_as<JSONObject>(this).GetInt64("permissions", buffer, maxlength);
 	}
 	public bool Hoist() {
 		return JsonObjectGetBool(view_as<JSONObject>(this), "hoist");
@@ -656,7 +657,17 @@ stock int JsonObjectGetInt(JSONObject hElement, const char[] key) {
 	return hElement.GetInt(key);
 }
 
+stock int PermissionsLow32(const char[] s) {
+	int v = 0;
+	for (int i = 0; s[i] != '\0'; i++) {
+		if (s[i] < '0' || s[i] > '9') break;
+		v = v * 10 + (s[i] - '0');
+	}
+	return v;
+}
+
 stock bool JsonObjectGetString(JSONObject hElement, const char[] key, char[] buffer, int maxlength) {
+	buffer[0] = '\0';
 	if(!hElement.HasKey(key)) return false;
 	return hElement.GetString(key, buffer, maxlength);
 }
