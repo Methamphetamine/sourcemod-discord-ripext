@@ -720,7 +720,7 @@ public void OnGetGuildRolesComplete(HTTPResponse response, any datapack) {
     }
 
     if (response.Status != HTTPStatus_OK) {
-        LogError("[DISCORD] GetGuildRoles %s: статус %d", guild, view_as<int>(response.Status));
+        LogError("[DISCORD] GetGuildRoles %s: Status %d", guild, view_as<int>(response.Status));
         delete dp;
         delete fwd;
         return;
@@ -1336,7 +1336,7 @@ public void AddReactionCallback(HTTPResponse response, any value) {
     }
 
     if (response.Status != HTTPStatus_NoContent && response.Status != HTTPStatus_OK) {
-        LogError("[DISCORD] AddReaction %s/%s: статус %d",
+        LogError("[DISCORD] AddReaction %s/%s: Status %d",
             channel, messageid, view_as<int>(response.Status));
     }
     delete dp;
@@ -1423,7 +1423,7 @@ public void DeleteReactionCallback(HTTPResponse response, any value) {
     }
 
     if (response.Status != HTTPStatus_NoContent && response.Status != HTTPStatus_OK) {
-        LogError("[DISCORD] DeleteReaction %s/%s: статус %d",
+        LogError("[DISCORD] DeleteReaction %s/%s: Status %d",
             channel, messageid, view_as<int>(response.Status));
     }
     delete dp;
