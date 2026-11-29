@@ -4,7 +4,7 @@ Also [log-ical](https://github.com/log-ical/sp-discordrelay) Discord Relay for n
 
 # IMPORTANT
 Before you are able to send messages, you have to create a websocket connection with the bot atleast once. Simply, do this:
-just paste this https://pastebin.com/uZurXiv5 into -> console: https://jsconsole.com/
+just paste this https://pastebin.com/uZurXiv5 with your `<Bot Token>` into -> console: https://jsconsole.com/
 
 ## Installation
 - Put discord.inc in your include folder
