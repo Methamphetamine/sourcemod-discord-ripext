@@ -8,7 +8,7 @@ just paste this https://pastebin.com/uZurXiv5 with your `<Bot Token>` into -> js
 
 ## Installation
 - Put discord.inc in your include folder
-- Compile discord_api.sp and put it in your sourcemod/plugins folder
+- Compile discord-api.sp and put it in your sourcemod/plugins folder
 
 Optional examples:
 - Edit the .sp by replacing `<Bot Token>` with your bot token.
