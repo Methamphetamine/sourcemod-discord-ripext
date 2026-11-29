@@ -11,8 +11,9 @@ just paste this https://pastebin.com/uZurXiv5 with your `<Bot Token>` into -> js
 - Compile discord-api.sp and put it in your sourcemod/plugins folder
 
 Optional examples:
-- Edit the .sp by replacing `<Bot Token>` with your bot token.
-- Compile and place in sourcemod/plugins
+- Compile discordrelay.sp and place in sourcemod/plugins
+- Edit the created config: discordrelay.cfg with all your discord server and channel ids and `<Bot Token>`
+
 
 Bot Token can be obtained from:
 
