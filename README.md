@@ -12,7 +12,7 @@ just paste this https://pastebin.com/uZurXiv5 with your `<Bot Token>` into -> js
 
 Optional examples:
 - Compile discordrelay.sp and place in sourcemod/plugins
-- Edit the created config: discordrelay.cfg with all your discord server and channel ids and `<Bot Token>`
+- Edit the created config discordrelay.cfg with all your discord server and channel ids and your `<Bot Token>`
 
 
 Bot Token can be obtained from:
