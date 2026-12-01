@@ -13,7 +13,7 @@ just paste this https://pastebin.com/uZurXiv5 with your `<Bot Token>` into -> js
 
 Optional examples:
 - Compile discordrelay.sp and place in sourcemod/plugins
-- Edit the created config discordrelay.cfg with all your discord server and channel ids and your `<Bot Token>` and `<Steam API Key>`, aslo last version able to edit bot names for channels
+- Edit the created config discordrelay.cfg with all your discord server and channel ids and your `<Bot Token>`,`<Steam API Key>`, aslo last version able to edit bot names for channels
 
 
 Bot Token can be obtained from:
