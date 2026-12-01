@@ -6,7 +6,7 @@
 #define PLUGIN_NAME         "Discord Relay (Ripetx) Edit"
 #define PLUGIN_AUTHOR       "log-ical & Buddy"
 #define PLUGIN_DESCRIPTION  "Discord and Server interaction"
-#define PLUGIN_VERSION      "0.8.2"
+#define PLUGIN_VERSION      "0.8.4"
 #define PLUGIN_URL          "https://github.com/IsThatLogic/sp-discordrelay"
 
 #include <sourcemod>
@@ -45,17 +45,20 @@ bool maptimer = false;
 
 ConVar g_cvmsg_textcol; char g_msg_textcol[32];
 ConVar g_cvmsg_varcol; char g_msg_varcol[32];
-
 ConVar g_cvSteamApiKey; char g_sSteamApiKey[128];
 ConVar g_cvDiscordBotToken; char g_sDiscordBotToken[128];
 ConVar g_cvDiscordWebhook; char g_sDiscordWebhook[256];
 ConVar g_cvRCONWebhook; char g_sRCONWebhook[256];
-
 ConVar g_cvDiscordServerId; char g_sDiscordServerId[64];
 ConVar g_cvChannelId; char g_sChannelId[64];
 ConVar g_cvRCONChannelId; char g_sRCONChannelId[64];
-
 ConVar g_cvSBPPAvatar; char g_sSBPPAvatar[64];
+
+ConVar g_cvNameBan; char g_sNameBan[64];
+ConVar g_cvNameComm; char g_sNameComm[64]; // prefix: "Player" + type
+ConVar g_cvNameConsole; char g_sNameConsole[64]; // name console/server
+ConVar g_cvNameMapChange; char g_sNameMapChange[64];
+ConVar g_cvNameRCON; char g_sNameRCON[64];
 
 ConVar g_cvServerToDiscord; //requires discord bot key
 ConVar g_cvDiscordToServer; //requires discord webhook
@@ -131,34 +134,47 @@ public void OnPluginStart()
     g_cvPrintSBPPComms = CreateConVar("discrelay_printsbppcomms", "0", "Prints comm bans to channel that webhook pints to, sbpp must be installed for this to function");
     g_cvSBPPAvatar = CreateConVar("discrelay_sbppavatar", "", "Image url the webhook will use for profile avatar for sourcebans++ functions, leave blank for default discord avatar");
     
+    // Bots Names and others
+    g_cvNameBan = CreateConVar("discrelay_name_ban", "Player Banned", "Webhook name for SourceBans ban messages");
+    g_cvNameComm = CreateConVar("discrelay_name_comm", "Player", "Prefix of webhook name for SourceComms messages (type is appended: Player Muted)");
+    g_cvNameConsole = CreateConVar("discrelay_name_console", "Mutant", "Name used for server console messages and for console admin in bans");
+    g_cvNameMapChange = CreateConVar("discrelay_name_mapchange", "Map Change", "Webhook name for map change messages");
+    g_cvNameRCON = CreateConVar("discrelay_name_rcon", "Batman", "Webhook name for RCON responses");
+    
     AutoExecConfig(true, "discordrelay");
 
     GetConVarString(g_cvSteamApiKey, g_sSteamApiKey, sizeof(g_sSteamApiKey));
     GetConVarString(g_cvDiscordWebhook, g_sDiscordWebhook, sizeof(g_sDiscordWebhook));
     GetConVarString(g_cvRCONWebhook, g_sRCONWebhook, sizeof(g_sRCONWebhook));
-
     GetConVarString(g_cvDiscordServerId, g_sDiscordServerId, sizeof(g_sDiscordServerId));
     GetConVarString(g_cvChannelId, g_sChannelId, sizeof(g_sChannelId));
     GetConVarString(g_cvRCONChannelId, g_sRCONChannelId, sizeof(g_sRCONChannelId));
-
     GetConVarString(g_cvmsg_textcol, g_msg_textcol, sizeof(g_msg_textcol));
     GetConVarString(g_cvmsg_varcol, g_msg_varcol, sizeof(g_msg_varcol));
-
     GetConVarString(g_cvSBPPAvatar, g_sSBPPAvatar, sizeof(g_sSBPPAvatar));
+    
+    GetConVarString(g_cvNameBan, g_sNameBan, sizeof(g_sNameBan));
+    GetConVarString(g_cvNameComm, g_sNameComm, sizeof(g_sNameComm));
+    GetConVarString(g_cvNameConsole, g_sNameConsole, sizeof(g_sNameConsole));
+    GetConVarString(g_cvNameMapChange, g_sNameMapChange, sizeof(g_sNameMapChange));
+    GetConVarString(g_cvNameRCON, g_sNameRCON, sizeof(g_sNameRCON));
 
     g_cvSteamApiKey.AddChangeHook(OnDiscordRelayCvarChanged);
     g_cvDiscordBotToken.AddChangeHook(OnDiscordRelayCvarChanged);
     g_cvDiscordWebhook.AddChangeHook(OnDiscordRelayCvarChanged);
     g_cvRCONWebhook.AddChangeHook(OnDiscordRelayCvarChanged);
-
     g_cvDiscordServerId.AddChangeHook(OnDiscordRelayCvarChanged);
     g_cvChannelId.AddChangeHook(OnDiscordRelayCvarChanged);
     g_cvRCONChannelId.AddChangeHook(OnDiscordRelayCvarChanged);
-
     g_cvmsg_textcol.AddChangeHook(OnDiscordRelayCvarChanged);
     g_cvmsg_varcol.AddChangeHook(OnDiscordRelayCvarChanged);
-
     g_cvSBPPAvatar.AddChangeHook(OnDiscordRelayCvarChanged);
+
+    g_cvNameBan.AddChangeHook(OnDiscordRelayCvarChanged);
+    g_cvNameComm.AddChangeHook(OnDiscordRelayCvarChanged);
+    g_cvNameConsole.AddChangeHook(OnDiscordRelayCvarChanged);
+    g_cvNameMapChange.AddChangeHook(OnDiscordRelayCvarChanged);
+    g_cvNameRCON.AddChangeHook(OnDiscordRelayCvarChanged);
 
     if(g_cvDiscordToServer.BoolValue || g_cvRCONDiscordToServer.BoolValue) {
         CreateTimer(1.0, Timer_CreateBot);
@@ -202,6 +218,17 @@ public void OnDiscordRelayCvarChanged(ConVar convar, char[] oldValue, char[] new
     g_cvmsg_textcol.GetString(g_msg_textcol, sizeof(g_msg_textcol));
     g_cvmsg_varcol.GetString(g_msg_varcol, sizeof(g_msg_varcol));
     g_cvSBPPAvatar.GetString(g_sSBPPAvatar, sizeof(g_sSBPPAvatar));
+    
+    g_cvNameBan.GetString(g_sNameBan, sizeof(g_sNameBan));
+    g_cvNameComm.GetString(g_sNameComm, sizeof(g_sNameComm));
+    g_cvNameConsole.GetString(g_sNameConsole, sizeof(g_sNameConsole));
+    g_cvNameMapChange.GetString(g_sNameMapChange, sizeof(g_sNameMapChange));
+    g_cvNameRCON.GetString(g_sNameRCON, sizeof(g_sNameRCON));
+}
+
+void SetHookName(DiscordWebHook hook, const char[] name)
+{
+    if (name[0]) hook.SetUsername(name);
 }
 
 public void OnClientPutInServer(int client)
@@ -209,6 +236,7 @@ public void OnClientPutInServer(int client)
     if(!IsValidClient(client))
        return;
     
+    playersdata[client].avatarurl[0] = '\0';
     playersdata[client].userid = GetClientUserId(client);
     
     if(g_cvServerToDiscordAvatars.BoolValue)
@@ -302,7 +330,7 @@ public void SBPP_OnBanPlayer(int admin, int target, int time, const char[] reaso
 
 	hook.SetAvatar(g_sSBPPAvatar);
 	
-	hook.SetUsername("Player Banned");
+	SetHookName(hook, g_sNameBan);
 	
 	MessageEmbed Embed = new MessageEmbed();
 	
@@ -318,7 +346,7 @@ public void SBPP_OnBanPlayer(int admin, int target, int time, const char[] reaso
 	char aplayerName[512];
 	if(!IsValidClient(admin))
 	{
-		Format(aplayerName, sizeof(aplayerName), "YOUR BOT NAME");
+		strcopy(aplayerName, sizeof(aplayerName), g_sNameConsole);
 	}
 	else{
 	GetClientAuthId(admin, AuthId_SteamID64, asteamid, sizeof(asteamid), false);
@@ -370,9 +398,9 @@ public void SourceComms_OnBlockAdded(int admin, int target, int time, int type, 
 
 	hook.SetAvatar(g_sSBPPAvatar);
 	
-	char usrname[32];
-	Format(usrname, sizeof(usrname), "Player %s", CommbanTypes[type]);
-	hook.SetUsername(usrname);
+	char usrname[80];
+	Format(usrname, sizeof(usrname), "%s %s", g_sNameComm, CommbanTypes[type]);
+	SetHookName(hook, usrname);
 	
 	MessageEmbed Embed = new MessageEmbed();
 	
@@ -388,7 +416,7 @@ public void SourceComms_OnBlockAdded(int admin, int target, int time, int type, 
 	char aplayerName[512];
 	if(!IsValidClient(admin))
 	{
-		Format(aplayerName, sizeof(aplayerName), "YOUR RCON BOT NAME");
+		strcopy(aplayerName, sizeof(aplayerName), g_sNameConsole);
 	}
 	else{
 	GetClientAuthId(admin, AuthId_SteamID64, asteamid, sizeof(asteamid), false);
@@ -452,7 +480,7 @@ public void PrintToDiscord(int client, const char[] color, const char[] msg, any
 	GeoipCountry(gIp, gCountry, sizeof(gCountry));
 	Format(gCountry, sizeof(gCountry), "(%s)", gCountry);
 
-	if(g_cvServerToDiscordAvatars.BoolValue)
+	if(g_cvServerToDiscordAvatars.BoolValue && playersdata[client].avatarurl[0])
 		hook.SetAvatar(playersdata[client].avatarurl);
 	
 	char steamid1[64];
@@ -486,25 +514,26 @@ public void PrintToDiscordSay(int client, const char[] msg, any ...)
 	if(!g_cvServerToDiscord.BoolValue)
 		return;
 
-	DiscordWebHook hook = new DiscordWebHook(g_sDiscordWebhook);
+	bool valid = IsValidClient(client);
+	if(!valid && !g_cvServerMessage.BoolValue)
+		return;
 
+	DiscordWebHook hook = new DiscordWebHook(g_sDiscordWebhook);
 	hook.SlackMode = false;
 
-	if(!IsValidClient(client))
+	if(!valid)
 	{
-		if(!g_cvServerMessage.BoolValue)
-			return;
 		hook.SetContent(msg);
-		//we will just assume that if it isn't a valid client then it must be the server
-		hook.SetUsername("YOUR BOT NAME");
+		SetHookName(hook, g_sNameConsole);
 		hook.Send();
+		delete hook;
 		return;
 	}
 	
 	char clientName[32];
 	GetClientName(client, clientName, 32);
 
-	if(g_cvServerToDiscordAvatars.BoolValue)
+	if(g_cvServerToDiscordAvatars.BoolValue && playersdata[client].avatarurl[0])
 		hook.SetAvatar(playersdata[client].avatarurl);
 
 	hook.SetContent(msg);
@@ -530,7 +559,7 @@ public void PrintToDiscordMapChange(const char[] map, const char[] color)
 	DiscordWebHook hook = new DiscordWebHook(g_sDiscordWebhook);
 	
 	hook.SlackMode = false;
-	hook.SetUsername("Map Change");
+	SetHookName(hook, g_sNameMapChange);
 	
 	char buffer[512];
 	Format(buffer, sizeof(buffer), "%d/%d", GetOnlinePlayers(), GetMaxHumanPlayers());
@@ -566,8 +595,9 @@ stock void ParseGuilds()
 #endif
 }
 
-public void GuildList(DiscordBot bot, char[] id, char[] name, char[] icon, bool owner, int permissions, any data)
+public void GuildList(DiscordBot bot, char[] id, char[] name, char[] icon, bool owner, const char[] permissions, any data)
 {
+    if (g_dBot == null) return;
     g_dBot.GetGuildChannels(id, ChannelList, INVALID_FUNCTION);
 #if defined DEBUG
     LogError("Calling GetGuildChannels on g_dBot handle");
@@ -681,7 +711,7 @@ public void OnDiscordMessageSent(DiscordBot bot, DiscordChannel chl, DiscordMess
             DiscordWebHook hook = new DiscordWebHook(g_sRCONWebhook);
             hook.SlackMode = false;
             hook.SetContent(fResponse);
-            hook.SetUsername("YOUR RCON BOT NAME");
+            SetHookName(hook, g_sNameRCON);
             hook.Send();
             delete hook;
         }
@@ -700,41 +730,41 @@ public void OnDiscordMessageSent(DiscordBot bot, DiscordChannel chl, DiscordMess
 }
 
 stock void SteamAPIRequest(int client) {
-    char url[1024];
-    char steamid[64];
+    char url[1024], steamid[64];
     GetClientAuthId(client, AuthId_SteamID64, steamid, sizeof(steamid), false);
     Format(url, sizeof(url), "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=%s&steamids=%s", g_sSteamApiKey, steamid);
-    
+
     HTTPRequest request = new HTTPRequest(url);
     request.Timeout = 10;
-    request.Get(SteamResponse_Callback, client);
+    request.Get(SteamResponse_Callback, GetClientUserId(client));
 }
 
-public void SteamResponse_Callback(HTTPResponse response, int client) {
-	if (response.Status != HTTPStatus_OK) {
-		LogError("SteamAPI request fail, HTTPStatus code %i", response.Status);
-		if(g_cvConnectMessage.BoolValue)
-			PrintToDiscord(client, GREEN, "connected");
-		return;
-	}
-	
-	JSONObject objects = view_as<JSONObject>(response.Data);
-	JSON responseJson = objects.Get("response");
-	JSONObject Response = view_as<JSONObject>(responseJson);
-	JSON playersJson = Response.Get("players");
-	JSONArray players = view_as<JSONArray>(playersJson);
-	int playerlen = players.Length;
-	JSONObject player;
-	for (int i = 0; i < playerlen; i++) {
-		JSON item = players.Get(i);
-		player = view_as<JSONObject>(item);
-		player.GetString("avatarmedium", playersdata[client].avatarurl, sizeof(playerData::avatarurl));
-	}
-	
-	if(g_cvConnectMessage.BoolValue)
-		PrintToDiscord(client, GREEN, "connected");
-	
-	delete objects;
+public void SteamResponse_Callback(HTTPResponse response, any userid) {
+    int client = GetClientOfUserId(userid);
+    if (client == 0) return;
+
+    if (response.Status != HTTPStatus_OK) {
+        LogError("SteamAPI request fail, HTTPStatus code %i", view_as<int>(response.Status));
+        if (g_cvConnectMessage.BoolValue)
+            PrintToDiscord(client, GREEN, "connected");
+        return;
+    }
+
+    JSONObject objects = view_as<JSONObject>(response.Data);
+    JSONObject resp = view_as<JSONObject>(objects.Get("response"));
+    JSONArray players = view_as<JSONArray>(resp.Get("players"));
+
+    if (players.Length > 0) {
+        JSONObject player = view_as<JSONObject>(players.Get(0));
+        player.GetString("avatarmedium", playersdata[client].avatarurl, sizeof(playerData::avatarurl));
+        delete player;
+    }
+    delete players;
+    delete resp;
+    delete objects;
+
+    if (g_cvConnectMessage.BoolValue)
+        PrintToDiscord(client, GREEN, "connected");
 }
 
 bool GetMapName(const char[] mapId, char[] mapName, int iLength)
@@ -754,7 +784,7 @@ bool GetMapName(const char[] mapId, char[] mapName, int iLength)
 
     if (!kv.JumpToKey(mapId, false))
     {
-        SetFailState("[GetMapName] Can't find map \"%s\" in \"%s\"!", mapId, sFile);
+        strcopy(mapName, iLength, mapId);
         delete kv;
         return false;
     }
