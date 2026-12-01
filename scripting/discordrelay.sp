@@ -7,7 +7,7 @@
 #define PLUGIN_AUTHOR       "log-ical & Buddy"
 #define PLUGIN_DESCRIPTION  "Discord and Server interaction"
 #define PLUGIN_VERSION      "0.8.4"
-#define PLUGIN_URL          "https://github.com/IsThatLogic/sp-discordrelay"
+#define PLUGIN_URL          "https://github.com/Methamphetamine/sourcemod-discord-ripext/tree/master"
 
 #include <sourcemod>
 #include <sdkhooks>
