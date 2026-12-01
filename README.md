@@ -8,7 +8,7 @@ just paste this https://pastebin.com/uZurXiv5 with your `<Bot Token>` into -> js
 
 ## Installation
 - Put discord.inc in your include folder
-- Put discord_maps.cfg in your addons/sourcemod config folder
+- Put discord_maps.cfg in your addons/sourcemod configs folder
 - Compile discord-api.sp and put it in your sourcemod/plugins folder
 
 Optional examples:
