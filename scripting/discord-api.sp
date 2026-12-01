@@ -9,7 +9,7 @@
 
 public Plugin myinfo = {
     name = "Discord API (RIPEXT)",
-    author = "Deathknife / Ripext Port",
+    author = "Deathknife / Buddy's Ripext Port",
     description = "Discord API using REST in Pawn",
     version = PLUGIN_VERSION,
     url = ""
