@@ -8,7 +8,6 @@
 // ==========================================
 // TYPEDEFS
 // ==========================================
-
 typedef DiscordGuildsRetrieve = function void (DiscordBot bot, char[] id, char[] name, char[] icon, bool owner, const char[] permissions, any data);
 typedef DiscordGuildsRetrievedAll = function void (DiscordBot bot, ArrayList id, ArrayList name, ArrayList icon, ArrayList owner, ArrayList permissions, any data);
 typedef DiscordGuildChannelsRetrieve = function void (DiscordBot bot, char[] guild, DiscordChannel Channel, any data);
@@ -27,7 +26,6 @@ typedef OnGetMembers = function void(DiscordBot bot, char[] guild, Handle hMembe
 // ==========================================
 // METHODMAPS
 // ==========================================
-
 methodmap Role < Handle {
 	public void GetID(char[] buffer, int maxlength) {
 		JsonObjectGetString(view_as<JSONObject>(this), "id", buffer, maxlength);
@@ -358,7 +356,7 @@ methodmap DiscordWebHook < Handle {
     }
     
     // ==========================================
-    // ИСПРАВЛЕННЫЕ СЕТТЕРЫ/ГЕТТЕРЫ (без двойной вложенности)
+    // FIXED SETTERS/GETTERS (without double nesting)
     // ==========================================
     public bool GetContent(char[] buffer, int maxlength) {
         JSONObject data = view_as<JSONObject>(this.Data);
@@ -651,7 +649,6 @@ methodmap DiscordBot < StringMap {
 // ==========================================
 // COMPATIBILITY STOCKS (for old code)
 // ==========================================
-
 stock int JsonObjectGetInt(JSONObject hElement, const char[] key) {
 	if(!hElement.HasKey(key)) return 0;
 	return hElement.GetInt(key);
@@ -695,7 +692,6 @@ stock bool RenameJsonObject(JSONObject hJson, const char[] key, const char[] toK
 // ==========================================
 // SHARED PLUGIN
 // ==========================================
-
 public SharedPlugin __pl_discordapi = {
 	name = "discord-api",
 	file = "discord-api.smx",
