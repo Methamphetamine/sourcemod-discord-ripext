@@ -394,7 +394,7 @@ public void SourceComms_OnBlockAdded(int admin, int target, int time, int type, 
 		return;
 	
 	DiscordWebHook hook = new DiscordWebHook(g_sDiscordWebhook);
-	hook.SlackMode = true;
+	hook.SlackMode = false;
 
 	hook.SetAvatar(g_sSBPPAvatar);
 	
