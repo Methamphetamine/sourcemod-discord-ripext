@@ -42,6 +42,7 @@ playerData playersdata[MAXPLAYERS + 1];
 #define YELLOW "#daa520"
 
 bool maptimer = false;
+int g_iBotRetries;
 
 ConVar g_cvmsg_textcol; char g_msg_textcol[32];
 ConVar g_cvmsg_varcol; char g_msg_varcol[32];
@@ -185,22 +186,22 @@ public Action Timer_CreateBot(Handle timer)
 {
     GetConVarString(g_cvDiscordBotToken, g_sDiscordBotToken, sizeof(g_sDiscordBotToken));
     if(g_sDiscordBotToken[0]){
+        g_iBotRetries = 0;
         if(g_dBot) {
-#if defined DEBUG
-            LogError("Bot handle already exists returning");
-#endif
-            return Plugin_Continue;
+            return Plugin_Stop;
         }
         g_dBot = new DiscordBot(g_sDiscordBotToken);
         CreateTimer(1.0, Timer_GetGuildList, _, TIMER_FLAG_NO_MAPCHANGE);
-#if defined DEBUG
-        LogError("Creating bot with TOKEN = '%s'.\nCreating GetGuildList Timer", g_sDiscordBotToken);
-#endif
     }
     else{
-        //temp fix for bot being created with token that doesn't exist yet
-        CreateTimer(5.0, Timer_CreateBot);
-        LogError("Failed to create bot with Bot Token : %s", g_sDiscordBotToken);
+        g_iBotRetries++;
+        if(g_iBotRetries == 1)
+            LogError("Discord bot token is empty, will retry");
+        if(g_iBotRetries < 6) {
+            CreateTimer(5.0, Timer_CreateBot);
+        } else {
+            LogError("Discord bot token is still empty, giving up");
+        }
     }
     
     return Plugin_Stop;
@@ -224,6 +225,10 @@ public void OnDiscordRelayCvarChanged(ConVar convar, char[] oldValue, char[] new
     g_cvNameConsole.GetString(g_sNameConsole, sizeof(g_sNameConsole));
     g_cvNameMapChange.GetString(g_sNameMapChange, sizeof(g_sNameMapChange));
     g_cvNameRCON.GetString(g_sNameRCON, sizeof(g_sNameRCON));
+    
+    if(g_dBot == null && g_sDiscordBotToken[0] && (g_cvDiscordToServer.BoolValue || g_cvRCONDiscordToServer.BoolValue)) {
+        CreateTimer(1.0, Timer_CreateBot);
+    }
 }
 
 void SetHookName(DiscordWebHook hook, const char[] name)
